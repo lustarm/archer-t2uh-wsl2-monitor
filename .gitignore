@@ -1,0 +1,16 @@
+# Cloned kernel source (huge; fetched at runtime by the script)
+WSL2-Linux-Kernel/
+
+# Build artifacts
+*.ko
+*.o
+*.mod
+*.mod.c
+*.cmd
+Module.symvers
+modules.order
+
+# Editor / OS cruft
+*.swp
+*~
+.DS_Store

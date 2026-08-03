@@ -82,6 +82,18 @@ Because the module's *vermagic* string (`6.18.x-microsoft-standard-WSL2 SMP pree
 and CRCs both match, `modprobe` loads it straight into the running kernel. We're simply
 adding a module Microsoft left out — no new kernel image, no `.wslconfig` edit, no reboot.
 
+### Two WSL2-specific gotchas (baked into the script)
+
+1. **Always build with `LOCALVERSION=`.** The WSL2 kernel is tagged
+   `linux-msft-wsl-<ver>`, which `scripts/setlocalversion` doesn't recognize as a clean
+   release tag, so it appends `+` to the kernel release (`…WSL2+`). That makes
+   `modules_install` target a nonexistent `/lib/modules/…WSL2+/` directory and gives
+   modules a vermagic the running kernel rejects. Passing `LOCALVERSION=` (empty) on every
+   `make` — including `sudo make … modules_install` — suppresses the `+`.
+2. **Enable `CONFIG_MT76x0U` by editing `.config` directly, not via `scripts/config`.**
+   That helper upper-cases the symbol name, but this symbol has a lowercase `x`
+   (`MT76x0U`), so the helper silently no-ops and the option never enables.
+
 ---
 
 ## Prerequisites

@@ -65,21 +65,44 @@ cd "${SRC_DIR}"
 log "Seeding .config from the running kernel (/proc/config.gz)..."
 zcat /proc/config.gz > .config
 
-log "Enabling MT7610U driver + dependencies as modules..."
-./scripts/config --module CONFIG_MT76_USB
-./scripts/config --module CONFIG_MT76x02_LIB
-./scripts/config --module CONFIG_MT76x0_COMMON
-./scripts/config --module CONFIG_MT76x0U
-make olddefconfig
+# Enable CONFIG_MT76x0U. NOTE: we edit .config directly instead of using
+# ./scripts/config --module, because that helper upper-cases the symbol name
+# and this symbol has a lowercase 'x' (MT76x0U) -- so the helper silently
+# no-ops. MT76x0U has a menu prompt and 'select's the rest of the mt76 stack
+# (mt76-core/usb, mt76x02-lib/usb, mt76x0-common), which olddefconfig pulls in.
+log "Enabling CONFIG_MT76x0U (and its selected deps)..."
+if grep -q '^# CONFIG_MT76x0U is not set$' .config; then
+    sed -i 's/^# CONFIG_MT76x0U is not set$/CONFIG_MT76x0U=m/' .config
+elif ! grep -q '^CONFIG_MT76x0U=' .config; then
+    echo 'CONFIG_MT76x0U=m' >> .config
+fi
+
+# LOCALVERSION= is REQUIRED on every make invocation below. The WSL2 kernel is
+# tagged 'linux-msft-wsl-<ver>', which scripts/setlocalversion does not
+# recognize as a clean release tag, so it appends '+' to the kernel release
+# (e.g. ...WSL2+). That would (a) install modules into a nonexistent
+# /lib/modules/...WSL2+/ dir and (b) give them vermagic that the running
+# kernel rejects. Passing LOCALVERSION= (empty) suppresses the '+'.
+make LOCALVERSION= olddefconfig
+
+# Sanity-check the whole stack actually enabled before the long build.
+grep -q '^CONFIG_MT76x0U=m$' .config \
+    || die "CONFIG_MT76x0U did not enable -- check MAC80211/USB deps in .config"
 
 log "Full kernel build (needed for matching symbol CRCs; this takes a while)..."
-make -j"$(nproc)"
+make -j"$(nproc)" LOCALVERSION=
 
 log "Building the mt76 modules..."
-make -j"$(nproc)" M="${MT76_PATH}" modules
+make -j"$(nproc)" LOCALVERSION= M="${MT76_PATH}" modules
+
+# Confirm the built module's vermagic matches the running kernel before install.
+BUILT_KO="${MT76_PATH}/mt76x0/mt76x0u.ko"
+BUILT_VERMAGIC="$(modinfo "${BUILT_KO}" 2>/dev/null | awk '/^vermagic:/ {print $2}')"
+[ "${BUILT_VERMAGIC}" = "${KVER}" ] \
+    || die "vermagic mismatch: built '${BUILT_VERMAGIC}' vs running '${KVER}'. Aborting install."
 
 log "Installing mt76 modules into /lib/modules/${KVER}/ ..."
-sudo make M="${MT76_PATH}" modules_install
+sudo make LOCALVERSION= M="${MT76_PATH}" modules_install
 sudo depmod -a
 
 # ---------------------------------------------------------------------------
@@ -91,7 +114,7 @@ if ! sudo modprobe mt76x0u 2>/tmp/modprobe_mt76.err; then
     cat /tmp/modprobe_mt76.err
     if grep -qi "disagrees about version of symbol" /tmp/modprobe_mt76.err; then
         warn "Symbol CRC mismatch. Installing all freshly-built modules for consistency..."
-        sudo make modules_install
+        sudo make LOCALVERSION= modules_install
         sudo depmod -a
         sudo modprobe mt76x0u || die "Still failed to load mt76x0u. See dmesg."
     else
